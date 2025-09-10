@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vidéos pour mes étudiants</title>
+
+    <!-- TailwindCSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <meta name="color-scheme" content="light dark">
+    <script>
+        // Petites options Tailwind (facultatif)
+        tailwind.config = {
+            theme: { extend: { container: { center: true, padding: '1rem' } } }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 text-gray-900 min-h-screen">
+<!-- Wrapper -->
+<div id="app" class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Écran de connexion -->
+    <section id="loginScreen" class="w-full max-w-md bg-white shadow-lg rounded-2xl p-6 space-y-4">
+        <header class="space-y-2">
+            <h1 class="text-2xl font-bold">Espace vidéos — Étudiants</h1>
+            <p class="text-sm text-gray-600">Entrez le <span class="font-semibold">code d’accès</span> fourni par l’enseignant.</p>
+        </header>
+        <div class="space-y-3">
+            <label for="accessCode" class="block text-sm font-medium">Code d’accès</label>
+            <input id="accessCode" type="password" inputmode="numeric" placeholder="Ex : 1234" class="w-full rounded-xl border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <button id="loginBtn" class="w-full rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 transition">Se connecter</button>
+            <p id="loginError" class="text-sm text-red-600 hidden">Code invalide. Réessayez.</p>
+        </div>
+        <footer class="text-[12px] text-gray-500">
+            ⚠️ Ce code protège seulement l’accès <em>côté navigateur</em>. Pour une vraie sécurité, utilisez un serveur (authentification).
+        </footer>
+    </section>
+
+    <!-- Écran principal (caché avant connexion) -->
+    <main id="mainScreen" class="hidden w-full max-w-6xl">
+        <header class="flex items-center justify-between mb-6">
+            <div>
+                <h2 class="text-2xl font-bold">Playlist du cours</h2>
+                <p class="text-sm text-gray-600">Visionnez les 10 vidéos ci‑dessous, directement depuis l’interface.</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <input id="searchInput" type="search" placeholder="Rechercher…" class="rounded-xl border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <button id="logoutBtn" class="rounded-xl border border-gray-300 px-3 py-2 hover:bg-gray-100">Se déconnecter</button>
+            </div>
+        </header>
+
+        <!-- Grille des vidéos -->
+        <section id="videoGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"></section>
+
+        <footer class="mt-8 text-xs text-gray-500">
+            Astuce : cliquez sur une miniature pour ouvrir la vidéo en plein écran.
+        </footer>
+    </main>
+</div>
+
+<!-- MODALE PLEIN ÉCRAN -->
+<div id="videoModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Lecteur vidéo">
+  <div id="modalContent" class="relative w-full max-w-6xl aspect-video bg-black rounded-xl overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+    <button id="closeModalBtn" class="absolute -top-3 -right-3 md:top-3 md:right-3 rounded-full bg-white/90 hover:bg-white p-2 shadow" aria-label="Fermer">
+      ✕
+    </button>
+    <!-- l'iframe est injectée ici -->
+  </div>
+</div>
+
+<script>
+    // ====================
+    // 1) PARAMÈTRES À ÉDITER
+    // ====================
+    const ACCESS_CODE = 'ETUD2025';
+
+    // Vos liens YouTube (URL complètes ou ID vidéo)
+    const videos = [
+        { url: 'https://www.youtube.com/watch?v=3QMQ5itEd-M', title: 'installation et création d\'une première page' },
+        { url: 'https://www.youtube.com/watch?v=yBta-ajI9so', title: 'Création de la base de données et des entités' },
+        { url: 'https://www.youtube.com/watch?v=TLcxU1jWPBA', title: 'Création des fixtures' },
+        { url: 'https://www.youtube.com/watch?v=Z4Nq0IQfmhw', title: 'Affichage des données' },
+        { url: 'https://www.youtube.com/watch?v=SLRf1mr--_A', title: 'Sécurité et gestion des utilisateurs' },
+        { url: 'https://www.youtube.com/watch?v=0Bqhwt9Alzw', title: 'Affichage avancé et modification' },
+        { url: 'https://www.youtube.com/watch?v=-28hQloeSks', title: 'Fonctionnalités avancées' },
+        { url: 'https://www.youtube.com/watch?v=2Zy6j19YFDw', title: 'CRUD et administration' },
+    ];
+
+    // ====================
+    // 2) UTILITAIRES
+    // ====================
+    const qs = (sel) => document.querySelector(sel);
+    const loginScreen = qs('#loginScreen');
+    const mainScreen = qs('#mainScreen');
+    const accessCodeInput = qs('#accessCode');
+    const loginBtn = qs('#loginBtn');
+    const loginError = qs('#loginError');
+    const logoutBtn = qs('#logoutBtn');
+    const videoGrid = qs('#videoGrid');
+    const searchInput = qs('#searchInput');
+
+    const videoModal = qs('#videoModal');
+    const modalContent = qs('#modalContent');
+    const closeModalBtn = qs('#closeModalBtn');
+
+    function extractYouTubeId(urlOrId) {
+        if (/^[a-zA-Z0-9_-]{11}$/.test(urlOrId)) return urlOrId;
+        try {
+            const u = new URL(urlOrId);
+            if (u.hostname === 'youtu.be') return u.pathname.slice(1);
+            if (u.searchParams.get('v')) return u.searchParams.get('v');
+            const m = u.pathname.match(/\/(embed|shorts)\/([a-zA-Z0-9_-]{11})/);
+            if (m) return m[2];
+        } catch (_) {}
+        return urlOrId;
+    }
+
+    function ytThumbnail(id) {
+        return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    }
+
+    // Ouvre la modale plein écran et lance la vidéo
+    function openModal(urlOrId, title='Vidéo') {
+      const id = extractYouTubeId(urlOrId);
+      videoModal.classList.remove('hidden');
+      videoModal.classList.add('flex');
+      document.body.classList.add('overflow-hidden');
+
+      const iframe = document.createElement('iframe');
+      iframe.src = `https://www.youtube.com/embed/${id}?rel=0&autoplay=1`;
+      iframe.title = title;
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+      iframe.allowFullscreen = true;
+      iframe.className = 'w-full h-full';
+      modalContent.replaceChildren(iframe, closeModalBtn);
+
+      // Tente le mode plein écran natif (peut être refusé par le navigateur)
+      if (modalContent.requestFullscreen) {
+        modalContent.requestFullscreen().catch(()=>{});
+      }
+    }
+
+    function closeModal() {
+      // Quitte le plein écran si actif
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(()=>{});
+      }
+      videoModal.classList.add('hidden');
+      videoModal.classList.remove('flex');
+      document.body.classList.remove('overflow-hidden');
+      // Stopper proprement la vidéo
+      modalContent.replaceChildren(closeModalBtn);
+    }
+
+    videoModal.addEventListener('click', closeModal);
+    closeModalBtn.addEventListener('click', closeModal);
+    document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape') closeModal(); });
+
+    // Crée une carte vidéo (sans afficher l'ID)
+    function createVideoCard(video) {
+        const id = extractYouTubeId(video.url);
+        const card = document.createElement('article');
+        card.className = 'group bg-white rounded-2xl shadow hover:shadow-md transition overflow-hidden border border-gray-100';
+
+        const figure = document.createElement('div');
+        figure.className = 'relative aspect-video bg-gray-100 cursor-pointer';
+        figure.innerHTML = `
+        <img src="${ytThumbnail(id)}" alt="Miniature" class="w-full h-full object-cover" loading="lazy" />
+        <button class="absolute inset-0 m-auto h-14 w-14 rounded-full bg-black/70 text-white flex items-center justify-center text-lg group-hover:scale-105 transition" aria-label="Lire la vidéo">
+          ▶
+        </button>
+      `;
+
+        const body = document.createElement('div');
+        body.className = 'p-4';
+        body.innerHTML = `
+        <h3 class="font-semibold line-clamp-2">${video.title || 'Vidéo'}</h3>
+      `; // <-- plus d'affichage d'ID
+
+        // Au clic, ouverture de la modale plein écran
+        figure.addEventListener('click', () => openModal(video.url, video.title));
+
+        card.appendChild(figure);
+        card.appendChild(body);
+        return card;
+    }
+
+    function renderVideos(filter = '') {
+        videoGrid.replaceChildren();
+        const f = filter.trim().toLowerCase();
+        const list = videos.filter(v => (v.title || '').toLowerCase().includes(f));
+        if (!list.length) {
+            const empty = document.createElement('p');
+            empty.className = 'text-sm text-gray-500';
+            empty.textContent = 'Aucun résultat.';
+            videoGrid.appendChild(empty);
+            return;
+        }
+        list.forEach(v => videoGrid.appendChild(createVideoCard(v)));
+    }
+
+    // ====================
+    // 3) AUTH (simple côté client)
+    // ====================
+    function isLoggedIn() {
+        return localStorage.getItem('video_portal_auth') === 'ok';
+    }
+
+    function showMain() {
+        loginScreen.classList.add('hidden');
+        mainScreen.classList.remove('hidden');
+        renderVideos();
+    }
+
+    function showLogin() {
+        mainScreen.classList.add('hidden');
+        loginScreen.classList.remove('hidden');
+        accessCodeInput.value = '';
+        loginError.classList.add('hidden');
+        accessCodeInput.focus();
+    }
+
+    loginBtn.addEventListener('click', () => {
+        const code = accessCodeInput.value.trim();
+        if (code === ACCESS_CODE) {
+            localStorage.setItem('video_portal_auth', 'ok');
+            showMain();
+        } else {
+            loginError.classList.remove('hidden');
+        }
+    });
+
+    accessCodeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') loginBtn.click();
+    });
+
+    logoutBtn.addEventListener('click', () => {
+        localStorage.removeItem('video_portal_auth');
+        showLogin();
+    });
+
+    searchInput.addEventListener('input', (e) => {
+        renderVideos(e.target.value);
+    });
+
+    // Init affichage selon l’état
+    if (isLoggedIn()) showMain(); else showLogin();
+</script>
+</body>
+</html>
